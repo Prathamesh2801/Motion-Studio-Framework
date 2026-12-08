@@ -22,7 +22,10 @@ import {
   VialBandsFit,
   TwinVialsClink,
   TealPour,
+  NeonChip,
+  ScissorsSnip,
   ICON_DURATION,
+  SNIP_DURATION,
 } from "./icon-animations/index.jsx";
 
 /**
@@ -64,11 +67,13 @@ export const PROJECTS = [
     ["VialBandsFit", VialBandsFit],
     ["TwinVialsClink", TwinVialsClink],
     ["TealPour", TealPour],
-  ].map(([id, component]) => ({
+    ["NeonChip", NeonChip],
+    ["ScissorsSnip", ScissorsSnip, SNIP_DURATION],
+  ].map(([id, component, duration = ICON_DURATION]) => ({
     id,
     component,
     formats: ["square"],
-    duration: ICON_DURATION,
+    duration,
     folder: "Icons",
   })),
 ];

@@ -13,6 +13,7 @@ npm run compositions    # list composition ids
 npm run render -- <CompositionId> out/x.mp4
 npm run still -- <CompositionId> out/x.png --frame=60
 npm run sprite -- CloudSlash-Square [--size 256] [--fps 30] [--cols N]   # → out/sprites/<id>/{png,json,preview.html}
+python scripts/share-icon.py ScissorsSnip-Square [--crop x0,y0,x1,y1]   # handoff: out/<Name>.zip = MP4 + full-res sprite sheet, cells cropped to the icon
 npm run theme:css       # regenerate src/styles/tailwind.css from src/design/theme/tokens.js
 npm run create-project -- my-film --title "My Film"
 # transparent render:

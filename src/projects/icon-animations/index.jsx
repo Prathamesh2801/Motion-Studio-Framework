@@ -6,6 +6,7 @@ import {
   delayRender,
   Easing,
   interpolate,
+  random,
   spring,
   staticFile,
   useCurrentFrame,
@@ -1192,6 +1193,395 @@ export const TealPour = () => {
               <g clipPath={`url(#${u}top${i})`}>{img('teal-clean')}</g>
             </g>
           </g>
+        );
+      })}
+    </Stage>
+  );
+};
+
+/* ── 24. Neon chip: circuit lines grow out of the chip, flames on top ───── */
+
+// The art is split: chip-core.png is the chip alone (body, spires, reflection),
+// cut from the source; every trace, ribbon and node is redrawn here as vector
+// neon in the source's pixel space. Each line runs its own cycle — a bright
+// neon stroke grows out of the chip, holds, then its tail leaves the chip and
+// runs off the end — over a dim always-on copy, staggered so the circuit is
+// never empty. All motion is periodic in t = frame / ICON_DURATION, so frame
+// 120 = frame 0 and the clip loops seamlessly.
+const CHIP = { w: 1875, h: 839, baseY: 472 };
+const CHIP_NEON = { B: ['#38b6ff', '#8fe3ff'], G: ['#22e04a', '#a8ff9e'], C: ['#22d8ff', '#a6f4ff'] };
+
+// [points from the chip outward, colour, width, phase]
+const CHIP_LINES = [
+  ['604 540 520 528 420 512 385 509 163 512 28 516', 'B', 4, 0.0],
+  ['604 584 440 585 370 584 330 570 283 554 80 559 35 560', 'B', 4, 0.42],
+  ['604 597 310 602 260 625 60 647', 'B', 4, 0.18],
+  ['604 600 430 610 370 625 320 652 265 660 65 692', 'G', 5, 0.62],
+  ['604 610 450 625 420 635 380 675 360 682 105 732', 'G', 5, 0.3],
+  ['606 640 520 650 475 700 460 705 250 752 90 790', 'G', 6, 0.8],
+  ['650 650 570 670 520 737 470 752 400 767', 'C', 5, 0.08],
+  ['604 530 490 500 470 487 350 485', 'G', 4, 0.55],
+  ['1262 545 1400 530 1500 520 1600 512 1672 512 1835 512', 'B', 4, 0.12],
+  ['1262 590 1400 588 1480 589 1500 584 1580 557 1757 557 1835 557', 'B', 4, 0.5],
+  ['1262 600 1380 610 1530 607 1585 632 1780 647', 'B', 4, 0.72],
+  ['1262 620 1405 625 1470 625 1525 662 1585 670 1795 700', 'C', 5, 0.25],
+  ['1262 625 1380 625 1470 685 1745 745', 'B', 4, 0.9],
+  ['1262 640 1330 645 1395 705 1460 725 1620 765', 'C', 5, 0.38],
+  ['1262 650 1305 670 1360 745', 'B', 4, 0.66],
+  ['1262 660 1295 735', 'B', 3, 0.02],
+  ['1262 525 1330 505 1360 475 1480 470 1504 470 1602 471', 'B', 4, 0.85],
+  ['1640 487 1757 487 1810 487', 'B', 3, 0.6],
+].map(([pts, c, w, phase]) => ({ pts: pairs(pts), c, w, phase }));
+
+// Ribbons: bundles of smooth strands fanning out from the chip.
+const CHIP_RIBBONS = [
+  { c: 'B', phase: 0.33, pts: '604 525 475 490 350 470 250 452 150 428 30 402',
+    strands: [[-24, 5], [-9, 9], [5, 4], [17, 7], [28, 3]] },
+  { c: 'G', phase: 0.75, pts: '1262 560 1380 535 1480 505 1580 480 1680 458 1780 415 1865 330',
+    strands: [[-30, 4], [-12, 9], [4, 6], [20, 8], [34, 4]] },
+].map((r) => ({ ...r, pts: pairs(r.pts) }));
+
+// [x, y, colour] — the glowing junctions, measured off the source.
+const CHIP_NODES = [
+  [163, 512, 'B'], [80, 559, 'B'], [283, 554, 'G'], [444, 612, 'G'], [265, 660, 'G'],
+  [260, 751, 'G'], [470, 752, 'C'], [470, 487, 'G'], [259, 455, 'B'], [406, 468, 'B'],
+  [1672, 512, 'B'], [1580, 557, 'G'], [1757, 557, 'B'], [1400, 588, 'B'], [1587, 670, 'C'],
+  [1463, 725, 'C'], [1504, 470, 'G'], [1602, 471, 'B'], [1757, 487, 'B'], [1692, 452, 'G'],
+];
+const CHIP_SPIRES = [
+  [630, 420], [650, 390], [698, 360], [755, 325], [812, 305], [867, 278], [938, 175],
+  [1000, 290], [1057, 300], [1112, 332], [1170, 355], [1210, 400], [1230, 420],
+];
+
+function pairs(s) {
+  const n = s.split(' ').map(Number);
+  const out = [];
+  for (let i = 0; i < n.length; i += 2) out.push([n[i], n[i + 1]]);
+  return out;
+}
+const polyD = (p) => `M ${p.map((q) => q.join(' ')).join(' L ')}`;
+/** Smooth curve through the points (Catmull-Rom as cubic Béziers). */
+const smoothD = (p) => {
+  let d = `M ${p[0].join(' ')}`;
+  for (let i = 0; i < p.length - 1; i++) {
+    const [a, b, c, e] = [p[i - 1] ?? p[i], p[i], p[i + 1], p[i + 2] ?? p[i + 1]];
+    d += ` C ${b[0] + (c[0] - a[0]) / 6} ${b[1] + (c[1] - a[1]) / 6} ${c[0] - (e[0] - b[0]) / 6} ${c[1] - (e[1] - b[1]) / 6} ${c[0]} ${c[1]}`;
+  }
+  return d;
+};
+/** Point at fraction f of a polyline's length, and where along it (x, y) sits. */
+const polyAt = (p, f) => {
+  const segs = p.slice(1).map((q, i) => Math.hypot(q[0] - p[i][0], q[1] - p[i][1]));
+  let left = f * segs.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < segs.length; i++) {
+    if (left <= segs[i] || i === segs.length - 1) {
+      const k = Math.min(1, left / segs[i]);
+      return [p[i][0] + (p[i + 1][0] - p[i][0]) * k, p[i][1] + (p[i + 1][1] - p[i][1]) * k];
+    }
+    left -= segs[i];
+  }
+};
+const TAU = Math.PI * 2;
+const frac = (x) => x - Math.floor(x);
+const smooth01 = (x) => x * x * (3 - 2 * x);
+/** The lit window [tail, head] of a line at cycle position c (0..1). */
+const litWindow = (c) => ({
+  head: smooth01(Math.min(1, c / 0.4)),
+  tail: smooth01(Math.max(0, (c - 0.62) / 0.38)),
+});
+
+// Where each node sits along its nearest line (or ribbon spine), so it lights
+// when the neon reaches it.
+const CHIP_NODE_HOOKS = CHIP_NODES.map(([x, y]) => {
+  let best = { dist: Infinity };
+  [...CHIP_LINES, ...CHIP_RIBBONS].forEach((ln) => {
+    for (let s = 0; s <= 200; s++) {
+      const [px, py] = polyAt(ln.pts, s / 200);
+      const dist = Math.hypot(px - x, py - y);
+      if (dist < best.dist) best = { dist, ln, f: s / 200 };
+    }
+  });
+  return best;
+});
+
+export const NeonChip = () => {
+  const frame = useCurrentFrame();
+  const u = useUid();
+  const t = frame / ICON_DURATION;
+  const sin = (cycles, phase = 0) => Math.sin(TAU * (cycles * t + phase));
+  const region = { filterUnits: 'userSpaceOnUse', x: -200, y: -200, width: CHIP.w + 400, height: CHIP.h + 400 };
+  const cycle = (ln) => frac(t + ln.phase);
+  const lit = (ln) => {
+    const { head, tail } = litWindow(cycle(ln));
+    return { strokeDasharray: `${Math.max(0, head - tail)} 2`, strokeDashoffset: -tail };
+  };
+  const common = { fill: 'none', strokeLinecap: 'round', strokeLinejoin: 'round', pathLength: 1 };
+
+  // One neon stroke: dim base, blurred glow, coloured body, white-hot core.
+  const neon = (key, d, ln, w) => {
+    const [col, hi] = CHIP_NEON[ln.c];
+    const win = lit(ln);
+    return {
+      base: <path key={key} d={d} {...common} stroke={col} strokeWidth={w} opacity={0.3} />,
+      glow: <path key={key} d={d} {...common} {...win} stroke={col} strokeWidth={w * 5} />,
+      body: (
+        <g key={key}>
+          <path d={d} {...common} {...win} stroke={hi} strokeWidth={w * 1.3} />
+          <path d={d} {...common} {...win} stroke="white" strokeWidth={w * 0.45} />
+        </g>
+      ),
+    };
+  };
+  const strokes = [
+    ...CHIP_LINES.map((ln, i) => neon(`l${i}`, polyD(ln.pts), ln, ln.w * 1.8)),
+    ...CHIP_RIBBONS.flatMap((rb, r) =>
+      rb.strands.map(([off, w], s) => {
+        // strands start bundled at the chip and fan out toward the far end
+        const pts = rb.pts.map(([x, y], i) => [x, y + off * (0.25 + 0.75 * (i / (rb.pts.length - 1)))]);
+        return neon(`r${r}-${s}`, smoothD(pts), { ...rb, phase: rb.phase + s * 0.03 }, w * 1.5);
+      }),
+    ),
+  ];
+
+  return (
+    <Stage viewBox={`0 0 ${CHIP.w} ${CHIP.h}`} shadow={false}>
+      <defs>
+        <filter id={`${u}glow`} {...region}><feGaussianBlur stdDeviation="12" /></filter>
+        <filter id={`${u}flame`} {...region}><feGaussianBlur stdDeviation="3" /></filter>
+        <linearGradient id={`${u}fire`} x1="0" x2="0" y1="1" y2="0">
+          {/* transparent at the root so the tongue rises out of the chip, not onto it */}
+          <stop offset="0" stopColor="#ffffff" stopOpacity="0" />
+          <stop offset="0.18" stopColor="#ffffff" stopOpacity="0.85" />
+          <stop offset="0.4" stopColor="#7fe6ff" stopOpacity="0.7" />
+          <stop offset="0.75" stopColor="#2a9dff" stopOpacity="0.35" />
+          <stop offset="1" stopColor="#1a6dff" stopOpacity="0" />
+        </linearGradient>
+        {Object.entries(CHIP_NEON).map(([k, [col, hi]]) => (
+          <radialGradient key={k} id={`${u}dot${k}`}>
+            <stop offset="0" stopColor="#ffffff" />
+            <stop offset="0.3" stopColor={hi} stopOpacity="0.9" />
+            <stop offset="1" stopColor={col} stopOpacity="0" />
+          </radialGradient>
+        ))}
+      </defs>
+
+      {/* circuit, behind the chip so every line emerges from under it */}
+      <g>{strokes.map((s) => s.base)}</g>
+      <g filter={`url(#${u}glow)`} opacity={0.95} style={{ mixBlendMode: 'screen' }}>{strokes.map((s) => s.glow)}</g>
+      <g>{strokes.map((s) => s.body)}</g>
+
+      {/* draw heads: a bright spark riding the front of each growing line */}
+      <g style={{ mixBlendMode: 'screen' }}>
+        {CHIP_LINES.map((ln, i) => {
+          const c = cycle(ln);
+          if (c >= 0.4) return null;
+          const [x, y] = polyAt(ln.pts, litWindow(c).head);
+          return <circle key={i} cx={x} cy={y} r={24} fill={`url(#${u}dot${ln.c})`} opacity={Math.sin(Math.PI * (c / 0.4))} />;
+        })}
+        {/* nodes light when the neon reaches them, dim when its tail passes */}
+        {CHIP_NODES.map(([x, y, c], i) => {
+          const { ln, f } = CHIP_NODE_HOOKS[i];
+          const { head, tail } = litWindow(cycle(ln));
+          const on = Math.min(1, Math.max(0, (head - f) * 12)) * Math.min(1, Math.max(0, (f - tail) * 12));
+          const flare = 1 + 0.15 * sin(4, i * 0.21);
+          return (
+            <g key={i}>
+              <circle cx={x} cy={y} r={9} fill="white" opacity={0.35 + 0.65 * on} />
+              <circle cx={x} cy={y} r={(22 + 22 * on) * flare} fill={`url(#${u}dot${c})`} opacity={0.3 + 0.7 * on} />
+            </g>
+          );
+        })}
+      </g>
+
+      <SvgImage href={staticFile('projects/icon-animations/chip-core.png')} width={CHIP.w} height={CHIP.h} />
+
+      {/* flames: one flickering tongue per spire, rooted on the chip's top */}
+      <g style={{ mixBlendMode: 'screen' }} filter={`url(#${u}flame)`}>
+        {CHIP_SPIRES.map(([x, tip], i) => {
+          const ph = i * 0.173;
+          const flick = 0.5 * sin(3, ph) + 0.3 * sin(5, ph * 2) + 0.2 * sin(8, ph * 3);
+          const h = (CHIP.baseY - tip) * (0.95 + 0.2 * flick);
+          const w = i === 6 ? 26 : 14;
+          const tx = x + 7 * sin(2, ph + 0.3) + 3 * sin(7, ph);
+          const ty = CHIP.baseY - h;
+          const tongue = (k) =>
+            `M ${x - w * k} ${CHIP.baseY} Q ${x - w * k * 0.5} ${CHIP.baseY - h * 0.55} ${tx} ${ty} ` +
+            `Q ${x + w * k * 0.5} ${CHIP.baseY - h * 0.55} ${x + w * k} ${CHIP.baseY} Z`;
+          return (
+            <g key={i} opacity={0.55 + 0.25 * flick}>
+              <path d={tongue(1)} fill={`url(#${u}fire)`} />
+              <path d={tongue(0.35)} fill={`url(#${u}fire)`} />
+            </g>
+          );
+        })}
+      </g>
+
+      {/* embers drifting up off the flame tips, and the die centre breathing */}
+      <g style={{ mixBlendMode: 'screen' }}>
+        {CHIP_SPIRES.flatMap(([x, tip], i) =>
+          [0, 0.5].map((off) => {
+            const p = frac((i % 2 ? 2 : 1) * t + i * 0.29 + off);
+            const cx = x + 10 * Math.sin(TAU * (p * 1.5 + i * 0.4));
+            return <circle key={`${i}-${off}`} cx={cx} cy={tip + 30 - 140 * p} r={5 * (1 - p) + 2}
+              fill={`url(#${u}dotC)`} opacity={Math.sin(Math.PI * p)} />;
+          }),
+        )}
+        <circle cx={937} cy={518} r={55 + 15 * sin(2)} fill={`url(#${u}dotC)`} opacity={0.4 + 0.25 * sin(2)} />
+      </g>
+    </Stage>
+  );
+};
+
+/* ── 25. Neon scissors cut the ribbon (inauguration) ───────────────────── */
+
+// Split from the source PNG: scissors-ribbon.png (ribbon, middle rebuilt where
+// the scissors hid it), scissors-a.png (top-left blade + right ring, on top)
+// and scissors-b.png (top-right blade + left ring). Both halves turn about the
+// pivot screw. Story: ribbon idles → scissors swoop in, open → snip → the two
+// halves fall away and dangle, flash + confetti → scissors lift and leave →
+// the ribbon swings back up and heals. Last frame = first, so it loops.
+export const SNIP_DURATION = 150; // 5s @ 30fps
+const SNIP = { w: 1774, h: 887, px: 877, py: 470, cutX: 878, bandY: 460, cut: 48 };
+const CONFETTI_COLORS = ['#5fe3ff', '#ffffff', '#3d8bff', '#8dffb0', '#ffd76a', '#ff7ad9'];
+const CONFETTI = Array.from({ length: 56 }, (_, i) => {
+  const r = (k) => random(`snip-${i}-${k}`);
+  const dir = (-90 + (r('a') - 0.5) * 150) * (Math.PI / 180);
+  const speed = 700 + 700 * r('s');
+  return {
+    vx: Math.cos(dir) * speed, vy: Math.sin(dir) * speed, spin: (r('w') - 0.5) * 1400,
+    w: 26 + 16 * r('x'), h: 44 + 26 * r('y'), color: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
+    delay: r('d') * 4, life: 1.3 + 0.7 * r('l'),
+  };
+});
+const TWINKLES = Array.from({ length: 10 }, (_, i) => ({
+  x: 200 + 1400 * random(`tw-x-${i}`), y: 110 + 300 * random(`tw-y-${i}`),
+  start: SNIP.cut + 4 + Math.floor(40 * random(`tw-t-${i}`)), size: 50 + 45 * random(`tw-s-${i}`),
+}));
+const star = (x, y, s) =>
+  `M ${x} ${y - s} Q ${x} ${y} ${x + s} ${y} Q ${x} ${y} ${x} ${y + s} Q ${x} ${y} ${x - s} ${y} Q ${x} ${y} ${x} ${y - s} Z`;
+
+export const ScissorsSnip = () => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const u = useUid();
+  const img = (name) => (
+    <SvgImage href={staticFile(`projects/icon-animations/${name}.png`)} width={SNIP.w} height={SNIP.h} />
+  );
+  const sp = (start, config) => spring({ frame: frame - start, fps, config });
+
+  // ── scissors: swoop in from the top right, open, snip, lift, fly off ──
+  const enter = sp(6, { damping: 14, stiffness: 90 });
+  const exit = progress(frame, 100, 22, Easing.in(Easing.cubic));
+  const lift = sp(SNIP.cut + 4, { damping: 10, stiffness: 110 }) * (1 - exit);
+  const sx = 520 * (1 - enter) + 380 * exit;
+  const sy = -460 * (1 - enter) - 60 * lift - 520 * exit;
+  const sRot = 28 * (1 - enter) - 6 * lift + 20 * exit;
+  const sScale = (0.55 + 0.45 * enter) * (1 + 0.06 * lift) * (1 - 0.3 * exit);
+  const sOpacity = Math.min(1, enter * 1.5) * (1 - exit);
+  // blade angle (A's; B mirrors it): negative = wider open, positive = closing
+  const blade =
+    frame < 40 ? -18 * progress(frame, 10, 26)
+      : frame < SNIP.cut ? -18 + 48 * progress(frame, 40, 8, Easing.in(Easing.cubic))
+        : 30 - 30 * progress(frame, SNIP.cut + 6, 14, Easing.out(Easing.back(1.8)));
+
+  // ── ribbon: halves fall away on the cut, dangle, then swing back up ──
+  const fall = frame < SNIP.cut ? 0 : sp(SNIP.cut, { damping: 5, stiffness: 70, mass: 0.9 });
+  const rejoin = progress(frame, 112, 26, Easing.inOut(Easing.cubic));
+  const drop = fall * (1 - rejoin);
+  const healFlash = interpolate(frame, [130, 138, 148], [0, 1, 0], clamp);
+
+  // ── celebration ──
+  const flash = interpolate(frame, [SNIP.cut - 1, SNIP.cut + 2, SNIP.cut + 20], [0, 1, 0], clamp);
+  const wave = progress(frame, SNIP.cut, 26, Easing.out(Easing.cubic));
+  const tSec = (frame - SNIP.cut) / fps;
+  const shimmer = frame < 40 ? progress(frame, 0, 40) : 0; // light sweep across the ribbon before the cut
+
+  const halfRibbon = (side) => {
+    const s = side === 'L' ? -1 : 1;
+    const ax = side === 'L' ? 330 : 1430; // each half hangs from its outer fold
+    return (
+      <g transform={`translate(${s * 30 * drop} ${10 * drop}) rotate(${-s * 24 * drop} ${ax} ${SNIP.bandY})`}>
+        <g clipPath={`url(#${u}${side})`}>{img('scissors-ribbon')}</g>
+        <rect x={SNIP.cutX - 4} y={318} width={8} height={285} fill="white"
+          opacity={Math.min(1, drop * 2) * 0.9} filter={`url(#${u}soft)`} />
+      </g>
+    );
+  };
+  const scissors = (
+    <>
+      <g transform={`rotate(${-blade} ${SNIP.px} ${SNIP.py})`}>{img('scissors-b')}</g>
+      <g transform={`rotate(${blade} ${SNIP.px} ${SNIP.py})`}>{img('scissors-a')}</g>
+    </>
+  );
+  const region = { filterUnits: 'userSpaceOnUse', x: -400, y: -600, width: SNIP.w + 800, height: SNIP.h + 1000 };
+
+  return (
+    <Stage viewBox="40 70 1694 790" shadow={false}>
+      <defs>
+        <clipPath id={`${u}L`}><rect x="-200" y="-200" width={SNIP.cutX + 201} height={SNIP.h + 400} /></clipPath>
+        <clipPath id={`${u}R`}><rect x={SNIP.cutX} y="-200" width={SNIP.w} height={SNIP.h + 400} /></clipPath>
+        <filter id={`${u}soft`} {...region}><feGaussianBlur stdDeviation="6" /></filter>
+        <filter id={`${u}glow`} {...region}><feGaussianBlur stdDeviation="18" /></filter>
+        <radialGradient id={`${u}flash`}>
+          <stop offset="0" stopColor="#ffffff" />
+          <stop offset="0.35" stopColor="#9be9ff" stopOpacity="0.8" />
+          <stop offset="1" stopColor="#1fa8ff" stopOpacity="0" />
+        </radialGradient>
+        <linearGradient id={`${u}sweep`} x1="0" x2="1">
+          <stop offset="0" stopColor="white" stopOpacity="0" />
+          <stop offset="0.5" stopColor="white" stopOpacity="0.55" />
+          <stop offset="1" stopColor="white" stopOpacity="0" />
+        </linearGradient>
+        <mask id={`${u}ribbonMask`} maskUnits="userSpaceOnUse" x="0" y="0" width={SNIP.w} height={SNIP.h}>
+          {img('scissors-ribbon')}
+        </mask>
+      </defs>
+
+      {/* ribbon, with its halo swelling after the cut */}
+      <g filter={`url(#${u}glow)`} style={{ mixBlendMode: 'screen' }} opacity={0.3 + 0.5 * flash}>
+        {halfRibbon('L')}
+        {halfRibbon('R')}
+      </g>
+      {halfRibbon('L')}
+      {halfRibbon('R')}
+      <rect x={-300 + 2400 * shimmer} y={280} width={300} height={360} fill={`url(#${u}sweep)`}
+        mask={`url(#${u}ribbonMask)`} opacity={shimmer > 0 && shimmer < 1 ? 1 : 0} style={{ mixBlendMode: 'screen' }} />
+
+      {/* scissors, with a breathing neon halo */}
+      <g opacity={sOpacity}
+        transform={`translate(${sx} ${sy}) rotate(${sRot} ${SNIP.px} ${SNIP.py}) translate(${SNIP.px} ${SNIP.py}) scale(${sScale}) translate(${-SNIP.px} ${-SNIP.py})`}>
+        <g filter={`url(#${u}glow)`} style={{ mixBlendMode: 'screen' }} opacity={0.35 + 0.6 * flash}>{scissors}</g>
+        {scissors}
+      </g>
+
+      {/* the cut: flash, shockwave rings, sparkle stars, confetti */}
+      <g style={{ mixBlendMode: 'screen' }}>
+        <ellipse cx={SNIP.cutX} cy={SNIP.bandY} rx={60 + 240 * flash} ry={50 + 180 * flash}
+          fill={`url(#${u}flash)`} opacity={flash} />
+        {[0, 0.25].map((lag, i) => {
+          const w = Math.max(0, Math.min(1, (wave - lag) / (1 - lag)));
+          return <ellipse key={i} cx={SNIP.cutX} cy={SNIP.bandY} rx={40 + 760 * w} ry={30 + 380 * w} fill="none"
+            stroke="#8fe8ff" strokeWidth={30 * (1 - w) + 4} opacity={w > 0 && w < 1 ? (1 - w) * 0.9 : 0} filter={`url(#${u}soft)`} />;
+        })}
+        {TWINKLES.map((tw, i) => {
+          const p = progress(frame, tw.start, 18, Easing.linear);
+          const s = tw.size * Math.sin(Math.PI * p);
+          return p > 0 && p < 1 ? <path key={i} d={star(tw.x, tw.y, s)} fill="white" /> : null;
+        })}
+        {healFlash > 0 && (
+          <rect x={SNIP.cutX - 28} y={310} width={56} height={300} fill={`url(#${u}flash)`} opacity={healFlash} />
+        )}
+      </g>
+      {CONFETTI.map((c, i) => {
+        const t = tSec - c.delay / fps;
+        if (t <= 0 || t > c.life) return null;
+        const x = SNIP.cutX + c.vx * t;
+        const y = SNIP.bandY + c.vy * t + 0.5 * 1500 * t * t;
+        const fade = Math.min(1, (c.life - t) / 0.4);
+        return (
+          <rect key={i} x={-c.w / 2} y={-c.h / 2} width={c.w} height={c.h} rx={3} fill={c.color} opacity={fade}
+            transform={`translate(${x} ${y}) rotate(${c.spin * t}) scale(1 ${Math.cos(t * 9 + i)})`}
+            style={{ filter: `drop-shadow(0 0 14px ${c.color})` }} />
         );
       })}
     </Stage>
